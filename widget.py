@@ -1,0 +1,430 @@
+import ctypes
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import threading
+import tkinter as tk
+from tkinter import ttk, messagebox
+
+BASE = Path(__file__).resolve().parent
+PROGRAM_FILES = Path(os.environ.get('ProgramFiles', r'C:\Program Files'))
+git_exe = shutil.which('git')
+git_root = Path(git_exe).resolve().parent.parent if git_exe else PROGRAM_FILES / 'Git'
+BASH = str(git_root / 'bin' / 'bash.exe')
+MPV = shutil.which('mpv') or str(PROGRAM_FILES / 'MPV Player' / 'mpv.exe')
+PIPE = r'\\.\pipe\ani-widget-mpv'
+TITLE = 'Ani Widget'
+
+def subtitle_gaps(text):
+    def seconds(value):
+        parts = value.replace(',', '.').split(':')
+        return sum(float(part) * 60 ** i for i, part in enumerate(reversed(parts)))
+    stamp = r'(\d{1,3}:\d{2}(?::\d{2})?[.,]\d+)'
+    intervals = sorted((seconds(a), seconds(b)) for a, b in re.findall(stamp + r'\s*-->\s*' + stamp, text))
+    gaps, end = [], 0.0
+    for start, stop in intervals:
+        if 85 <= start - end <= 100 and end < 900:
+            gaps.append((end, start))
+        end = max(end, stop)
+    return gaps
+
+def environment():
+    env = os.environ.copy()
+    extra = [str(PROGRAM_FILES / 'fzf' / 'bin'), str(Path(MPV).parent),
+             str(git_root / 'usr' / 'bin'), r'C:\ffmpeg\bin']
+    env['PATH'] = os.pathsep.join(extra + [env.get('PATH', '')])
+    # ani-cli invokes this as a shell command; PATH supplies the full location.
+    env['ANI_CLI_PLAYER'] = 'mpv.exe'
+    env['ANI_CLI_PLAYER_FLAGS'] = ('--input-ipc-server=' + PIPE +
+        ' --hwdec=auto --video-sync=audio --framedrop=vo'
+        ' --cache=yes --cache-pause=yes --cache-pause-wait=5 --cache-pause-initial=yes --cache-secs=300'
+        ' --no-terminal'
+        ' --demuxer-readahead-secs=300 --demuxer-max-bytes=512MiB --network-timeout=30')
+    env['ANI_WIDGET_DOWNLOAD_FIRST'] = '0'
+    env['ANI_WIDGET_STATE'] = BASE.joinpath('playing.txt').as_posix()
+    python = Path(sys.executable)
+    if python.name.lower() == 'pythonw.exe':
+        python = python.with_name('python.exe')
+    env['ANI_WIDGET_PYTHON'] = python.as_posix()
+    env['ANI_WIDGET_SCRIPT'] = BASE.joinpath('widget.py').as_posix()
+    env['ANI_WIDGET_CACHE_SCRIPT'] = BASE.joinpath('cache_episode.py').as_posix()
+    return env
+
+def cli_args(query, episode, quality, dub, resume=False):
+    args = ['sh', BASE.joinpath('ani-cli').as_posix(), '-q', quality]
+    if dub:
+        args.append('--dub')
+    if resume:
+        args.append('-c')
+    elif query.strip():
+        args.append(query.strip())
+    if episode.strip():
+        if not re.fullmatch(r'[1-9]\d*(?:-[1-9]\d*)?', episode.strip()):
+            raise ValueError('Enter an episode number or range, such as 1 or 1-3.')
+        args.extend(['-e', episode.strip()])
+    return args
+
+def send(command):
+    with open(PIPE, 'r+b', buffering=0) as pipe:
+        pipe.write((json.dumps({'command': command, 'request_id': 1}) + '\n').encode())
+        # Keep the connection open until mpv has processed this command.
+        response = b''
+        while True:
+            byte = pipe.read(1)
+            if not byte:
+                return
+            response += byte
+            if byte == b'\n':
+                result = json.loads(response)
+                response = b''
+                if result.get('request_id') == 1:
+                    if result.get('error') != 'success':
+                        raise OSError(result.get('error'))
+                    return result.get('data')
+
+class Widget:
+    def __init__(self, root):
+        self.root = root
+        root.title(TITLE)
+        root.geometry('440x920')
+        root.resizable(False, False)
+        root.configure(bg='#141824')
+        style = ttk.Style()
+        style.theme_use('clam')
+        style.configure('TFrame', background='#141824')
+        style.configure('TLabel', background='#141824', foreground='#e8eaf1', font=('Segoe UI', 10))
+        style.configure('TButton', font=('Segoe UI', 10), padding=7)
+        frame = ttk.Frame(root, padding=18)
+        frame.pack(fill='both', expand=True)
+        ttk.Label(frame, text='ANI  /  watch & control', font=('Segoe UI', 17, 'bold')).pack(anchor='w')
+        ttk.Label(frame, text='Launch anytime: Ctrl + Alt + A').pack(anchor='w', pady=(3, 14))
+        provider_row = ttk.Frame(frame)
+        provider_row.pack(fill='x', pady=(0, 8))
+        ttk.Label(provider_row, text='Source').pack(side='left', padx=(0, 10))
+        try:
+            saved_provider = json.loads(BASE.joinpath('provider-preference.json').read_text(encoding='utf-8')).get('provider', 'Miruro')
+        except (OSError, ValueError):
+            saved_provider = 'Miruro'
+        self.provider = tk.StringVar(value=saved_provider if saved_provider in ['Miruro', 'Anikoto', 'Anikoto2'] else 'Miruro')
+        provider_picker = ttk.Combobox(provider_row, textvariable=self.provider, values=['Miruro', 'Anikoto', 'Anikoto2'], state='readonly', width=22)
+        provider_picker.pack(side='left')
+        provider_picker.bind('<<ComboboxSelected>>', lambda event: BASE.joinpath('provider-preference.json').write_text(json.dumps({'provider': self.provider.get()}), encoding='utf-8'))
+        self.query = tk.StringVar()
+        entry = ttk.Entry(frame, textvariable=self.query, font=('Segoe UI', 12))
+        entry.pack(fill='x')
+        entry.focus_set()
+        ttk.Label(frame, text='Anime title — leave empty to browse').pack(anchor='w', pady=(3, 10))
+        row = ttk.Frame(frame)
+        row.pack(fill='x')
+        self.episode = tk.StringVar()
+        self.quality = tk.StringVar(value='best')
+        self.audio = tk.StringVar(value='Sub')
+        ttk.Entry(row, textvariable=self.episode, width=9).pack(side='left')
+        ttk.Combobox(row, textvariable=self.quality, values=['best', '1080', '720', '480'], state='readonly', width=9).pack(side='left', padx=10)
+        ttk.Combobox(row, textvariable=self.audio, values=['Sub', 'Dub'], state='readonly', width=7).pack(side='left')
+        ttk.Label(frame, text='Episode (optional)       Quality                 Audio').pack(anchor='w', pady=(3, 10))
+        self.buttons(frame, [('Search / Play', lambda: self.launch()), ('Continue', lambda: self.launch(True))])
+        self.download_first = tk.BooleanVar(value=False)
+        tk.Checkbutton(frame, text='Download complete episode before playing', variable=self.download_first, bg='#141824', fg='#e8eaf1', selectcolor='#141824', activebackground='#141824', activeforeground='white').pack(anchor='w')
+        self.download_info = tk.StringVar(value='Streaming: up to 5 min / 512 MiB cache')
+        ttk.Label(frame, textvariable=self.download_info, wraplength=375, font=('Segoe UI', 9)).pack(anchor='w')
+        self.now_playing = tk.StringVar(value='Nothing playing')
+        ttk.Label(frame, textvariable=self.now_playing, wraplength=375, font=('Segoe UI', 11, 'bold')).pack(anchor='w', pady=(10, 2))
+        self.buffer_info = tk.StringVar(value='Video buffer: waiting for playback')
+        ttk.Label(frame, textvariable=self.buffer_info, font=('Segoe UI', 9)).pack(anchor='w')
+        self.buttons(frame, [('Next Episode ▶', self.next_episode), ('Reload Stream', lambda: self.next_episode(reload=True))])
+        self.intro_row = ttk.Frame(frame, height=40)
+        self.intro_row.pack(fill='x', pady=2)
+        self.intro_row.pack_propagate(False)
+        self.skip_intro_button = ttk.Button(self.intro_row, text='Skip Intro (+1:30)', command=self.skip_intro)
+        self.auto_intro = tk.BooleanVar(value=True)
+        tk.Checkbutton(frame, text='Auto-skip ~1:30 subtitle gaps (first 15 min)', variable=self.auto_intro, bg='#141824', fg='#e8eaf1', selectcolor='#141824', activebackground='#141824', activeforeground='white').pack(anchor='w')
+        self.intro_info = tk.StringVar(value='Intro detection: waiting for subtitles')
+        ttk.Label(frame, textvariable=self.intro_info, wraplength=375, font=('Segoe UI', 9)).pack(anchor='w')
+        self.skipped_intros = set()
+        self.subtitle_cache = (None, [])
+        self.player_title = None
+        self.next_process = None
+        self.poll_busy = False
+        ttk.Label(frame, text='PLAYER CONTROLS', font=('Segoe UI', 9, 'bold')).pack(anchor='w', pady=(15, 5))
+        self.buttons(frame, [('−10 sec', lambda: self.control(['seek', -10, 'relative'])), ('Play / Pause', lambda: self.control(['cycle', 'pause'])), ('+10 sec', lambda: self.control(['seek', 10, 'relative']))])
+        self.buttons(frame, [('Volume −', lambda: self.control(['add', 'volume', -5])), ('Volume +', lambda: self.control(['add', 'volume', 5])), ('Mute', lambda: self.control(['cycle', 'mute']))])
+        self.buttons(frame, [('Audio Earlier', lambda: self.adjust_audio(-0.1)), ('Reset Audio', lambda: self.adjust_audio(reset=True)), ('Audio Later', lambda: self.adjust_audio(0.1))])
+        self.buttons(frame, [('Subtitles', lambda: self.control(['cycle', 'sub-visibility'])), ('Fullscreen', lambda: self.control(['cycle', 'fullscreen'])), ('Stop', lambda: self.control(['quit']))])
+        self.buttons(frame, [('Slower −0.25×', lambda: self.speed(-0.25)), ('Reset 1×', lambda: self.speed(reset=True)), ('Faster +0.25×', lambda: self.speed(0.25))])
+        self.buttons(frame, [('Fix Sync (reset to 1×)', self.fix_sync), ('Open Downloads', self.open_downloads)])
+        self.pinned = tk.BooleanVar(value=True)
+        tk.Checkbutton(frame, text='Keep widget on top', variable=self.pinned, command=lambda: root.attributes('-topmost', self.pinned.get()), bg='#141824', fg='#e8eaf1', selectcolor='#141824', activebackground='#141824', activeforeground='white').pack(anchor='w', pady=(8, 0))
+        self.status = tk.StringVar(value='Ready. Choose a title to begin.')
+        ttk.Label(frame, textvariable=self.status, wraplength=360, font=('Segoe UI', 9)).pack(anchor='w', pady=(5, 0))
+        root.attributes('-topmost', True)
+        root.bind('<Return>', lambda event: self.launch())
+        root.after(500, self.poll_player)
+        root.after(2000, self.expire_downloads)
+
+    def expire_downloads(self):
+        def clean():
+            from cache_episode import cleanup_cache
+            cleanup_cache(BASE / 'cache')
+        threading.Thread(target=clean, daemon=True).start()
+        self.root.after(3600000, self.expire_downloads)
+
+    def poll_player(self):
+        try:
+            download = json.loads(BASE.joinpath('download-status.json').read_text(encoding='utf-8'))
+            if self.download_first.get():
+                self.download_info.set(download['message'])
+        except (OSError, ValueError, KeyError):
+            pass
+        if not self.download_first.get():
+            self.download_info.set('Streaming: up to 5 min / 512 MiB cache')
+        if getattr(self, 'sync_result', None):
+            self.status.set(self.sync_result)
+            self.sync_result = None
+        if not self.poll_busy:
+            self.poll_busy = True
+            def read():
+                try:
+                    title = send(['get_property', 'media-title'])
+                    position = send(['get_property', 'time-pos'])
+                    delay = send(['get_property', 'sub-delay']) or 0
+                    buffered = send(['get_property', 'demuxer-cache-duration'])
+                    buffering = send(['get_property', 'paused-for-cache'])
+                except OSError:
+                    title = None
+                    position, delay = None, 0
+                    buffered, buffering = None, False
+                self.pending_title = title
+                self.pending_position = position
+                self.pending_delay = delay
+                self.pending_buffer = (buffered, buffering)
+                self.poll_busy = False
+            threading.Thread(target=read, daemon=True).start()
+        self.player_title = getattr(self, 'pending_title', None)
+        self.now_playing.set(self.player_title or 'Nothing playing')
+        buffered, buffering = getattr(self, 'pending_buffer', (None, False))
+        self.buffer_info.set(('Buffering… ' if buffering else '') + f'Video buffered ahead: {buffered:.0f}s' if buffered is not None else 'Video buffer: unavailable')
+        self.update_intro_button(self.player_title)
+        self.check_intro()
+        if self.next_process and getattr(self, 'stream_loading', False):
+            try:
+                if 'ANI_WIDGET_READY' in BASE.joinpath('next-episode.log').read_text(encoding='utf-8', errors='replace'):
+                    self.stream_loading = False
+                    self.status.set('Stream ready.')
+            except OSError:
+                pass
+        if self.next_process and self.next_process.poll() is not None:
+            code = self.next_process.returncode
+            self.next_process = None
+            self.stream_loading = False
+            if code:
+                log = BASE.joinpath('next-episode.log').read_text(encoding='utf-8', errors='replace')
+                self.status.set('No next episode available.' if 'No next episode available' in log else 'Could not start next episode. See next-episode.log.')
+        self.root.after(1000, self.poll_player)
+
+    def check_intro(self):
+        if not self.player_title:
+            self.intro_info.set('Intro detection: waiting for playback')
+            return
+        try:
+            path = BASE / 'playing.txt.vtt'
+            title = (BASE / 'playing.txt.subtitle-title').read_text(encoding='utf-8')
+            if title != self.player_title:
+                raise ValueError('Different episode')
+            key = (title, path.stat().st_mtime_ns)
+            if self.subtitle_cache[0] != key:
+                self.subtitle_cache = (key, subtitle_gaps(path.read_text(encoding='utf-8-sig', errors='replace')))
+            gaps = self.subtitle_cache[1]
+            self.intro_info.set(f'Intro detection: {len(gaps)} possible gap(s)' if self.auto_intro.get() else 'Automatic intro skipping is off')
+            position = getattr(self, 'pending_position', None)
+            delay = getattr(self, 'pending_delay', 0)
+            if position is None or not self.auto_intro.get():
+                return
+            for start, end in gaps:
+                marker = (title, start, end)
+                if start + delay <= position < end + delay - 1 and marker not in self.skipped_intros:
+                    send(['seek', end + delay, 'absolute+exact'])
+                    self.skipped_intros.add(marker)
+                    self.status.set('Auto-skipped a possible intro (subtitle gap).')
+                    break
+        except (OSError, ValueError):
+            self.intro_info.set('Intro detection unavailable — manual skip works')
+
+    def update_intro_button(self, title):
+        if title and re.fullmatch(r'.+ Episode \d+(?:\.\d+)?', title):
+            self.skip_intro_button.pack(fill='x', expand=True, padx=2)
+        else:
+            self.skip_intro_button.pack_forget()
+
+    def skip_intro(self):
+        try:
+            send(['seek', 90, 'relative+exact'])
+            self.status.set('Skipped forward 1:30.')
+        except OSError:
+            self.status.set('No active player. Start an episode first.')
+
+    def next_episode(self, reload=False):
+        try:
+            title = send(['get_property', 'media-title'])
+            if self.next_process and self.next_process.poll() is None and getattr(self, 'stream_loading', False):
+                self.status.set('A stream is already loading.')
+                return
+            match = re.fullmatch(r'(.+) Episode (\d+(?:\.\d+)?)', title or '')
+            if not match:
+                raise ValueError('Start an ani-cli episode first.')
+            anime_title, episode = match.groups()
+            if self.provider.get() != 'Miruro':
+                if self.download_first.get():
+                    raise ValueError('Backup providers currently support streaming. Uncheck Download complete episode.')
+                env = environment()
+                args = [env['ANI_WIDGET_PYTHON'], str(BASE / 'rs_bridge.py'), '--provider', self.provider.get().lower(),
+                        '--action', 'reload' if reload else 'next', '--title', anime_title, '--episode', episode,
+                        '--mode', self.audio.get().lower(), '--quality', self.quality.get()]
+                if reload:
+                    position = send(['get_property', 'time-pos'])
+                    args += ['--start', str(max(0, float(position or 0) - 2))]
+                with BASE.joinpath('next-episode.log').open('w', encoding='utf-8') as log:
+                    self.next_process = subprocess.Popen(args, env=env, cwd=BASE, stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
+                self.stream_loading = True
+                self.status.set(f'Loading from {self.provider.get()}…')
+                return
+            try:
+                anime_id, saved_title, saved_ep, mode, quality = BASE.joinpath('playing.txt').read_text(encoding='utf-8').splitlines()[:5]
+                if saved_title != anime_title or saved_ep != episode:
+                    raise ValueError()
+            except (OSError, ValueError):
+                history = Path(os.environ.get('ANI_CLI_HIST_DIR', Path.home() / '.local/state/ani-cli')) / 'ani-hsts'
+                rows = [line.split('\t') for line in history.read_text(encoding='utf-8').splitlines()]
+                matches = [row for row in rows if len(row) >= 3 and row[2] == anime_title]
+                if not matches:
+                    raise ValueError('Start a new episode from this widget to enable Next Episode.')
+                anime_id = matches[-1][1]
+                mode, quality = self.audio.get().lower(), self.quality.get()
+            env = environment()
+            env['ANI_WIDGET_DOWNLOAD_FIRST'] = '1' if self.download_first.get() else '0'
+            env.update(ANI_CLI_DEFAULT_SOURCE='widget_reload' if reload else 'widget_next', ANI_WIDGET_ID=anime_id,
+                       ANI_WIDGET_TITLE=anime_title, ANI_WIDGET_EPISODE=episode,
+                       ANI_CLI_MODE=mode, ANI_CLI_QUALITY=quality,
+                       ANI_WIDGET_REPLACE='1',
+                       ANI_WIDGET_SCRIPT=BASE.joinpath('widget.py').as_posix())
+            if reload:
+                position = send(['get_property', 'time-pos'])
+                if position is None:
+                    raise ValueError('Cannot read the current playback position.')
+                env['ANI_CLI_PLAYER_FLAGS'] += f' --start={max(0, float(position) - 2):.3f} --speed=1'
+                self.auto_intro.set(False)
+            with BASE.joinpath('next-episode.log').open('w', encoding='utf-8') as log:
+                self.next_process = subprocess.Popen([BASH, '-c', shlex.join(['sh', BASE.joinpath('ani-cli').as_posix(), '--exit-after-play'])], env=env, cwd=BASE, stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
+            self.next_from = title
+            self.stream_loading = True
+            self.status.set('Refreshing stream links; resuming at 1×…' if reload else 'Loading next episode…')
+        except (OSError, ValueError) as exc:
+            self.status.set(str(exc))
+
+    def buttons(self, parent, buttons):
+        row = ttk.Frame(parent)
+        row.pack(fill='x', pady=2)
+        for label, callback in buttons:
+            ttk.Button(row, text=label, command=callback).pack(side='left', fill='x', expand=True, padx=2)
+
+    def launch(self, resume=False):
+        try:
+            if self.provider.get() != 'Miruro':
+                if self.download_first.get():
+                    raise ValueError('Backup providers currently support streaming. Uncheck Download complete episode.')
+                # Reuse validation for episode numbers/ranges.
+                cli_args(self.query.get(), self.episode.get(), self.quality.get(), self.audio.get() == 'Dub')
+                env = environment()
+                args = [env['ANI_WIDGET_PYTHON'], BASE.joinpath('rs_bridge.py').as_posix(), '--provider', self.provider.get().lower(),
+                        '--query', self.query.get(), '--episode', self.episode.get(), '--mode', self.audio.get().lower(), '--quality', self.quality.get()]
+                if resume:
+                    args.append('--resume')
+                command = shlex.join(args) + '; rc=$?; printf "\nSession ended (code %s). Press Enter to close." "$rc"; read -r ignored'
+                subprocess.Popen([BASH, '-c', command], env=env, cwd=BASE, creationflags=subprocess.CREATE_NEW_CONSOLE)
+                self.status.set(f'Choose a show and episode in the {self.provider.get()} terminal.')
+                return
+            args = cli_args(self.query.get(), self.episode.get(), self.quality.get(), self.audio.get() == 'Dub', resume)
+            command = shlex.join(args) + '; rc=$?; printf "\nSession ended (code %s). Press Enter to close." "$rc"; read -r ignored'
+            env = environment()
+            env['ANI_WIDGET_DOWNLOAD_FIRST'] = '1' if self.download_first.get() else '0'
+            subprocess.Popen([BASH, '-c', command], env=env, cwd=BASE, creationflags=subprocess.CREATE_NEW_CONSOLE)
+            self.status.set('Select a show / episode in the terminal. Controls work once video starts.')
+        except (OSError, ValueError) as exc:
+            messagebox.showerror(TITLE, str(exc))
+
+    def control(self, command):
+        try:
+            send(command)
+            self.status.set('Player: ' + str(command[0]))
+        except OSError:
+            self.status.set('No active player. Start an episode first.')
+
+    def open_downloads(self):
+        folder = BASE / 'cache'
+        folder.mkdir(exist_ok=True)
+        os.startfile(folder)
+
+    def fix_sync(self):
+        self.auto_intro.set(False)
+        self.status.set('Resyncing playback…')
+        def repair():
+            try:
+                position = send(['get_property', 'time-pos'])
+                for prop, value in [('speed', 1), ('audio-delay', 0), ('sub-delay', 0),
+                                    ('hwdec', 'auto'), ('video-sync', 'audio'),
+                                    ('cache', 'yes'), ('cache-pause', True)]:
+                    send(['set_property', prop, value])
+                if position is not None:
+                    send(['seek', position, 'absolute+exact'])
+                self.sync_result = 'Resynced at 1×. Auto intro skipping is off.'
+            except OSError:
+                self.sync_result = 'Could not resync. Try restarting the episode at 720p.'
+        threading.Thread(target=repair, daemon=True).start()
+
+    def speed(self, delta=0, reset=False):
+        try:
+            current = float(send(['get_property', 'speed']))
+            value = 1.0 if reset else max(0.25, min(4.0, round(current + delta, 2)))
+            send(['set_property', 'speed', value])
+            self.status.set(f'Playback speed: {value:g}×')
+        except (OSError, TypeError, ValueError):
+            self.status.set('No active player. Start an episode first.')
+
+    def adjust_audio(self, delta=0, reset=False):
+        try:
+            current = float(send(['get_property', 'audio-delay']))
+            value = 0.0 if reset else round(current + delta, 2)
+            send(['set_property', 'audio-delay', value])
+            self.status.set(f'Audio offset: {value:+.1f}s (negative = earlier, positive = later)')
+        except (OSError, TypeError, ValueError):
+            self.status.set('No active player. Start an episode first.')
+
+def main():
+    if '--close-player' in sys.argv:
+        try:
+            send(['quit'])
+        except OSError:
+            pass
+        return
+    user32 = ctypes.windll.user32
+    user32.FindWindowW.restype = ctypes.c_void_p
+    existing = user32.FindWindowW(None, TITLE)
+    if existing:
+        user32.ShowWindow(ctypes.c_void_p(existing), 9)
+        user32.SetForegroundWindow(ctypes.c_void_p(existing))
+        return
+    root = tk.Tk()
+    Widget(root)
+    if '--smoke-test' in sys.argv:
+        root.update()
+        assert root.winfo_height() >= 510
+        root.after(300, root.destroy)
+    root.mainloop()
+
+if __name__ == '__main__':
+    main()

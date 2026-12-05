@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.exe
+*.zip
+cache/
+*.log
+playing.txt*
+download-status.json
+provider-preference.json
+installation.json
+rs-playing.json
+rs-history.json
+rs-subtitles.tmp
+.venv/
+.env
+work/
