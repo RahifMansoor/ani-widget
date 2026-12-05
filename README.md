@@ -1,8 +1,26 @@
-# Ani Widget
+# Ani Widget — ani-cli GUI and Windows Desktop Widget
 
-A Windows desktop widget for **ani-cli + mpv**, with selectable backup catalogs, keyboard launching, and playback controls.
+**Ani Widget is an open-source Windows GUI companion for [ani-cli](https://github.com/pystardust/ani-cli) and mpv.** Search anime, choose an episode in the terminal, and control playback from a small desktop widget. It adds a keyboard shortcut, current episode display, Next Episode, speed and audio-sync controls, streaming cache settings, and selectable ani-cli-rs backup catalogs.
 
 **Windows 10/11 · Python 3.12+ · GPL-3.0**
+
+## Do I need to install ani-cli separately?
+
+**No. Ani Widget includes its own modified ani-cli script and installs that copy for you.** You do not need an existing ani-cli installation, a separate Scoop install of ani-cli, or an `ani-cli` command on PATH.
+
+| Component | Included or installed by this project? |
+| --- | --- |
+| **ani-cli 5.2.1** | Its modified source script is included in this repository. `Install.cmd` copies it into `%LOCALAPPDATA%\AniWidget`; the widget runs that copy directly. |
+| **ani-cli-rs 0.12.0** | Setup downloads and checksum-verifies the Windows backend for the Anikoto/Anikoto2 source choices. |
+| **Widget and player adapter** | Included as source; setup installs the Python files and compiles the small Windows adapter. |
+| **Python, Git for Windows, mpv, fzf** | External prerequisites. Install them yourself or run `Install.cmd -InstallDependencies` to request their installation through winget. |
+| **FFmpeg** | An optional, separate prerequisite for download-first mode; not installed by the default setup. |
+
+An existing ani-cli installation is not modified. This is a Windows widget around ani-cli's workflow, **not a replacement for mpv and not a completely terminal-free anime browser**: anime/episode selection still happens in a terminal. The playback buttons live in the widget. Ani Widget is an independent project, not the official ani-cli GUI.
+
+## What is this ani-cli widget for?
+
+Use it when you want the ani-cli search-and-watch workflow with desktop playback controls you can bring up using **Ctrl+Alt+A**. It is useful for changing playback speed, fixing a constant audio offset, skipping forward, going to the next episode, and seeing which episode is playing without returning to the terminal for every action. The source selector provides explicit alternatives when a catalog or media host is unavailable; it cannot guarantee that third-party streams stay online.
 
 ## Quick start
 
