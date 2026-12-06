@@ -60,6 +60,7 @@ Setup also requires internet access to GitHub and the Windows .NET Framework C# 
 - Streaming by default, with a target of up to **5 minutes / 512 MiB** of forward cache.
 - **Miruro**, **Anikoto**, and **Anikoto2** source choices; remembers the selected source.
 - Current anime/episode display, **Next Episode**, **Continue**, and **Reload Stream**.
+- Optional **Auto-play next episode with 1 minute left** checkbox (off by default, remembered between launches). While the widget is open and playback is active, it advances with 60 seconds of episode time remaining. Automatic and manual navigation share a guard against duplicate launches; failed automatic attempts are not retried every second. You can retry with Next Episode.
 - Pause, seek, volume, mute, subtitles, fullscreen, stop, and **0.25×–4×** playback speed.
 - Speed and volume carry over between episodes, stream reloads, providers, and app restarts, including changes made with mpv's keyboard controls. Settings stay in `playback-settings.json` in the installed app directory. Fix Sync and Reset 1× still explicitly reset speed.
 - **Audio Earlier / Later** in 0.1-second steps, plus **Fix Sync**.

@@ -92,7 +92,7 @@ class Widget:
     def __init__(self, root):
         self.root = root
         root.title(TITLE)
-        root.geometry('440x920')
+        root.geometry('440x950')
         root.resizable(False, False)
         root.configure(bg='#141824')
         style = ttk.Style()
@@ -139,6 +139,19 @@ class Widget:
         self.buffer_info = tk.StringVar(value='Video buffer: waiting for playback')
         ttk.Label(frame, textvariable=self.buffer_info, font=('Segoe UI', 9)).pack(anchor='w')
         self.buttons(frame, [('Next Episode ▶', self.next_episode), ('Reload Stream', lambda: self.next_episode(reload=True))])
+        try:
+            preferences = json.loads(BASE.joinpath('widget-preferences.json').read_text(encoding='utf-8'))
+            saved_auto_next = isinstance(preferences, dict) and preferences.get('auto_next') is True
+        except (OSError, ValueError):
+            saved_auto_next = False
+        self.auto_next = tk.BooleanVar(value=saved_auto_next)
+        tk.Checkbutton(frame, text='Auto-play next episode with 1 minute left', variable=self.auto_next,
+                       command=self.save_preferences, bg='#141824', fg='#e8eaf1', selectcolor='#141824',
+                       activebackground='#141824', activeforeground='white').pack(anchor='w')
+        self.navigation_pending = False
+        self.navigation_from = None
+        self.navigation_reload = False
+        self.auto_next_attempted = set()
         self.intro_row = ttk.Frame(frame, height=40)
         self.intro_row.pack(fill='x', pady=2)
         self.intro_row.pack_propagate(False)
@@ -175,6 +188,32 @@ class Widget:
         threading.Thread(target=clean, daemon=True).start()
         self.root.after(3600000, self.expire_downloads)
 
+    def save_preferences(self):
+        try:
+            BASE.joinpath('widget-preferences.json').write_text(
+                json.dumps({'auto_next': self.auto_next.get()}), encoding='utf-8')
+        except OSError:
+            self.status.set('Could not save auto-play preference.')
+
+    def check_auto_next(self):
+        # Only the Tk thread starts navigation. A worker publishes one complete sample.
+        title, position, duration, paused = getattr(self, 'pending_auto_next', (None, None, None, True))
+        if (not self.auto_next.get() or self.navigation_pending or paused
+                or title in self.auto_next_attempted or not title
+                or not re.fullmatch(r'.+ Episode \d+(?:\.\d+)?', title)):
+            return
+        if (isinstance(position, (int, float)) and isinstance(duration, (int, float))
+                and duration > 60 and 0 < duration - position <= 60):
+            # One automatic attempt per episode, including provider failures/final episodes.
+            self.auto_next_attempted.add(title)
+            self.next_episode(expected_title=title)
+
+    def confirm_navigation(self):
+        if self.navigation_pending and not getattr(self, 'stream_loading', False):
+            sample_title = getattr(self, 'pending_auto_next', (None,))[0]
+            if sample_title and (self.navigation_reload or sample_title != self.navigation_from):
+                self.navigation_pending = False
+
     def poll_player(self):
         try:
             download = json.loads(BASE.joinpath('download-status.json').read_text(encoding='utf-8'))
@@ -196,14 +235,20 @@ class Widget:
                     delay = send(['get_property', 'sub-delay']) or 0
                     buffered = send(['get_property', 'demuxer-cache-duration'])
                     buffering = send(['get_property', 'paused-for-cache'])
+                    duration = send(['get_property', 'duration'])
+                    paused = send(['get_property', 'pause'])
+                    current_title = send(['get_property', 'media-title'])
+                    auto_sample = (title, position, duration, paused or buffering) if current_title == title else (None, None, None, True)
                 except OSError:
                     title = None
                     position, delay = None, 0
                     buffered, buffering = None, False
+                    auto_sample = (None, None, None, True)
                 self.pending_title = title
                 self.pending_position = position
                 self.pending_delay = delay
                 self.pending_buffer = (buffered, buffering)
+                self.pending_auto_next = auto_sample
                 self.poll_busy = False
             threading.Thread(target=read, daemon=True).start()
         self.player_title = getattr(self, 'pending_title', None)
@@ -226,6 +271,11 @@ class Widget:
             if code:
                 log = BASE.joinpath('next-episode.log').read_text(encoding='utf-8', errors='replace')
                 self.status.set('No next episode available.' if 'No next episode available' in log else 'Could not start next episode. See next-episode.log.')
+                self.navigation_pending = False
+            elif not self.player_title:
+                self.navigation_pending = False
+        self.confirm_navigation()
+        self.check_auto_next()
         self.root.after(1000, self.poll_player)
 
     def check_intro(self):
@@ -269,16 +319,31 @@ class Widget:
         except OSError:
             self.status.set('No active player. Start an episode first.')
 
-    def next_episode(self, reload=False):
+    def next_episode(self, reload=False, expected_title=None):
+        # This reservation survives READY (printed before mpv actually starts), so
+        # clicks and stale polling results cannot launch the same transition twice.
+        if self.navigation_pending:
+            self.status.set('A stream is already loading.')
+            return
+        self.navigation_pending = True
+        started = False
+        try:
+            started = self.start_next_episode(reload, expected_title)
+        finally:
+            if not started:
+                self.navigation_pending = False
+
+    def start_next_episode(self, reload=False, expected_title=None):
         try:
             title = send(['get_property', 'media-title'])
-            if self.next_process and self.next_process.poll() is None and getattr(self, 'stream_loading', False):
-                self.status.set('A stream is already loading.')
+            if expected_title is not None and title != expected_title:
                 return
             match = re.fullmatch(r'(.+) Episode (\d+(?:\.\d+)?)', title or '')
             if not match:
                 raise ValueError('Start an ani-cli episode first.')
             anime_title, episode = match.groups()
+            self.navigation_from = title
+            self.navigation_reload = reload
             if self.provider.get() != 'Miruro':
                 if self.download_first.get():
                     raise ValueError('Backup providers currently support streaming. Uncheck Download complete episode.')
@@ -292,8 +357,10 @@ class Widget:
                 with BASE.joinpath('next-episode.log').open('w', encoding='utf-8') as log:
                     self.next_process = subprocess.Popen(args, env=env, cwd=BASE, stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
                 self.stream_loading = True
+                if not reload:
+                    self.auto_next_attempted.add(title)
                 self.status.set(f'Loading from {self.provider.get()}…')
-                return
+                return True
             try:
                 anime_id, saved_title, saved_ep, mode, quality = BASE.joinpath('playing.txt').read_text(encoding='utf-8').splitlines()[:5]
                 if saved_title != anime_title or saved_ep != episode:
@@ -323,7 +390,10 @@ class Widget:
                 self.next_process = subprocess.Popen([BASH, '-c', shlex.join(['sh', BASE.joinpath('ani-cli').as_posix(), '--exit-after-play'])], env=env, cwd=BASE, stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
             self.next_from = title
             self.stream_loading = True
+            if not reload:
+                self.auto_next_attempted.add(title)
             self.status.set('Refreshing stream links; preserving speed and volume…' if reload else 'Loading next episode…')
+            return True
         except (OSError, ValueError) as exc:
             self.status.set(str(exc))
 
