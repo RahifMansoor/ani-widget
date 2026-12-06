@@ -24,7 +24,7 @@ All controls operate through mpv's local Windows named pipe. Start playback thro
 
 The manual button appears when an anime episode is detected and seeks forward exactly 90 seconds from the current position.
 
-Automatic skipping is a heuristic based on a separate VTT/SRT subtitle timeline. It looks for **85–100-second gaps beginning within the first 15 minutes** and seeks to the next subtitle once per detected gap. A silence/action scene can be mistaken for an intro. Burned-in subtitles, unavailable tracks, and unsupported subtitle formats cannot be analyzed. Turn off the checkbox if it skips incorrectly. ASS subtitle timelines are not parsed by this detector.
+Automatic skipping is a heuristic based on a separate VTT/SRT subtitle timeline. It looks for **85–100-second gaps beginning within the first 15 minutes** and seeks up to **1:25 from the gap's start**, leaving at least the last five seconds for title cards. It skips each gap once and does not seek backward if playback is already in that final section. A silence/action scene can be mistaken for an intro. Burned-in subtitles, unavailable tracks, and unsupported subtitle formats cannot be analyzed. Turn off the checkbox if it skips incorrectly. ASS subtitle timelines are not parsed by this detector.
 
 ## Cache and downloads
 

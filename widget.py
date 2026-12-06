@@ -157,7 +157,7 @@ class Widget:
         self.intro_row.pack_propagate(False)
         self.skip_intro_button = ttk.Button(self.intro_row, text='Skip Intro (+1:30)', command=self.skip_intro)
         self.auto_intro = tk.BooleanVar(value=True)
-        tk.Checkbutton(frame, text='Auto-skip ~1:30 subtitle gaps (first 15 min)', variable=self.auto_intro, bg='#141824', fg='#e8eaf1', selectcolor='#141824', activebackground='#141824', activeforeground='white').pack(anchor='w')
+        tk.Checkbutton(frame, text='Auto-skip intro (1:25; leave title card)', variable=self.auto_intro, bg='#141824', fg='#e8eaf1', selectcolor='#141824', activebackground='#141824', activeforeground='white').pack(anchor='w')
         self.intro_info = tk.StringVar(value='Intro detection: waiting for subtitles')
         ttk.Label(frame, textvariable=self.intro_info, wraplength=375, font=('Segoe UI', 9)).pack(anchor='w')
         self.skipped_intros = set()
@@ -298,10 +298,13 @@ class Widget:
                 return
             for start, end in gaps:
                 marker = (title, start, end)
-                if start + delay <= position < end + delay - 1 and marker not in self.skipped_intros:
-                    send(['seek', end + delay, 'absolute+exact'])
+                # Skip at most 1:25 from the gap's start, preserving its last
+                # five seconds for title cards even when the gap is shorter.
+                target = min(start + 85, end - 5) + delay
+                if start + delay <= position < target - 1 and marker not in self.skipped_intros:
+                    send(['seek', target, 'absolute+exact'])
                     self.skipped_intros.add(marker)
-                    self.status.set('Auto-skipped a possible intro (subtitle gap).')
+                    self.status.set('Auto-skipped intro; left time for the title card.')
                     break
         except (OSError, ValueError):
             self.intro_info.set('Intro detection unavailable — manual skip works')

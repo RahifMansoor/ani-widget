@@ -64,7 +64,7 @@ Setup also requires internet access to GitHub and the Windows .NET Framework C# 
 - Pause, seek, volume, mute, subtitles, fullscreen, stop, and **0.25×–4×** playback speed.
 - Speed and volume carry over between episodes, stream reloads, providers, and app restarts, including changes made with mpv's keyboard controls. Settings stay in `playback-settings.json` in the installed app directory. Fix Sync and Reset 1× still explicitly reset speed.
 - **Audio Earlier / Later** in 0.1-second steps, plus **Fix Sync**.
-- A manual **Skip Intro (+1:30)** button and optional subtitle-gap skipping.
+- A manual **Skip Intro (+1:30)** button and optional automatic intro skipping of up to **1:25**, leaving at least the last five seconds of the detected subtitle gap for the title card.
 - Optional **download the complete episode first** for Miruro, with 24-hour expiry.
 - Always-on-top toggle, desktop/Start-menu shortcuts, and **Ctrl+Alt+A** launch.
 

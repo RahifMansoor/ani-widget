@@ -6,7 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import cache_episode
@@ -35,6 +35,31 @@ class CoreTests(unittest.TestCase):
     def test_overlapping_subtitles_do_not_create_false_gap(self):
         text = '00:00:00.000 --> 00:03:00.000\nLong cue\n00:00:05.000 --> 00:00:10.000\nShort cue\n00:01:40.000 --> 00:01:45.000\nAnother cue'
         self.assertEqual(widget.subtitle_gaps(text), [])
+
+    def test_auto_intro_leaves_title_card_and_never_seeks_back(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(widget, 'BASE', Path(temp)), \
+                patch.object(widget, 'send') as send:
+            title = 'Show Episode 1'
+            (Path(temp) / 'playing.txt.subtitle-title').write_text(title)
+            (Path(temp) / 'playing.txt.vtt').write_text(
+                '00:00:00.000 --> 00:01:10.000\nScene\n00:02:40.000 --> 00:02:45.000\nTitle')
+            app = widget.Widget.__new__(widget.Widget)
+            app.player_title = title
+            app.subtitle_cache = (None, [])
+            app.intro_info = Mock()
+            app.status = Mock()
+            app.auto_intro = Mock(get=Mock(return_value=True))
+            app.skipped_intros = set()
+            app.pending_position = 73
+            app.pending_delay = 2
+            app.check_intro()
+            send.assert_called_once_with(['seek', 157, 'absolute+exact'])
+            app.check_intro()
+            send.assert_called_once()
+            app.skipped_intros.clear()
+            app.pending_position = 158
+            app.check_intro()
+            send.assert_called_once()
 
     def test_streaming_is_environment_default(self):
         env = widget.environment()
