@@ -15,12 +15,10 @@ def main():
     args = sys.argv[1:]
     session = json.loads(os.environ.get('ANI_WIDGET_RS_SESSION', '{}'))
     if os.environ.get('ANI_WIDGET_RS_REPLACE') == '1':
-        try:
-            widget.send(['quit'])
-        except OSError:
-            pass
+        widget.close_player()
     flags = os.environ.get('ANI_CLI_PLAYER_FLAGS', '').split()
     flags.append('--script=' + str(BASE / 'playback-settings.lua'))
+    flags.extend(widget.playback_flags())
     # Our cache choices take precedence over the backend's default cache flags.
     args = [arg for arg in args if not arg.startswith(('--cache-secs=', '--demuxer-max-bytes=', '--demuxer-max-back-bytes='))]
     start = float(os.environ.get('ANI_WIDGET_RS_START', '0'))

@@ -11,15 +11,29 @@ end
 if type(settings) ~= 'table' then settings = {} end
 
 local limits = {speed = {0.01, 100}, volume = {0, 1000}}
-for name, range in pairs(limits) do
-    local value = settings[name]
-    if type(value) == 'number' and value >= range[1] and value <= range[2] then
-        mp.set_property_number(name, value)
+local playing = false
+local function restore()
+    for name, range in pairs(limits) do
+        local value = settings[name]
+        if type(value) == 'number' and value >= range[1] and value <= range[2] then
+            mp.set_property_number(name, value)
+        end
     end
 end
+restore()
+mp.register_event('file-loaded', function()
+    -- File-specific options may have reset values since script initialization.
+    restore()
+    playing = true
+end)
+mp.register_event('end-file', function() playing = false end)
+mp.register_event('shutdown', function() playing = false end)
 
 for name, range in pairs(limits) do
     mp.observe_property(name, 'number', function(_, value)
+        -- mpv can reset options while unloading a file; those are not user edits.
+        if not playing then return end
+        value = mp.get_property_number(name)
         if type(value) ~= 'number' or not (value >= range[1] and value <= range[2]) then return end
         if settings[name] == value then return end
         settings[name] = value

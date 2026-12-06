@@ -34,16 +34,24 @@ class PlaybackSettingsTests(unittest.TestCase):
             pipe = r'\\.\pipe\ani-settings-test-' + uuid.uuid4().hex
             with patch.object(widget, 'PIPE', pipe):
                 def run_player(check):
+                    with patch.object(widget, 'BASE', Path(temp)):
+                        flags = widget.playback_flags()
                     process = subprocess.Popen([
                         widget.MPV, '--no-config', '--idle=yes', '--vo=null', '--ao=null',
                         '--no-terminal', '--input-ipc-server=' + pipe, '--script=' + str(script),
+                        '--reset-on-next-file=speed,volume', *flags,
+                        'av://lavfi:color=c=black:s=16x16:r=1:d=120',
                     ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     try:
-                        self.wait_for(lambda: widget.send(['get_property', 'idle-active']), True)
+                        self.wait_for(lambda: widget.send(['get_property', 'idle-active']), False)
+                        self.wait_for(lambda: widget.send(['get_property', 'time-pos']) is not None, True)
                         check()
                     finally:
                         try:
-                            widget.send(['quit'])
+                            try:
+                                widget.send(['quit'])
+                            except OSError:
+                                pass
                             process.wait(timeout=5)
                         finally:
                             if process.poll() is None:
@@ -54,6 +62,9 @@ class PlaybackSettingsTests(unittest.TestCase):
                     widget.send(['set_property', 'speed', 1.75])
                     widget.send(['set_property', 'volume', 35])
                     self.wait_for(lambda: json.loads(settings.read_text()), {'speed': 1.75, 'volume': 35})
+                    with patch.object(widget, 'BASE', Path(temp)):
+                        widget.close_player()
+                        self.assertEqual(widget.playback_flags(), ['--speed=1.75', '--volume=35'])
 
                 def restored():
                     self.wait_for(lambda: widget.send(['get_property', 'speed']), 1.75)

@@ -66,6 +66,33 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(env['ANI_WIDGET_DOWNLOAD_FIRST'], '0')
         self.assertIn('--cache-secs=300', env['ANI_CLI_PLAYER_FLAGS'])
 
+    def test_handoff_keeps_live_values_even_if_shutdown_resets_saved_speed(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(widget, 'BASE', Path(temp)):
+            path = Path(temp) / 'playback-settings.json'
+            path.write_text('{"speed":1,"volume":100}')
+
+            def ipc(command):
+                if command == ['get_property', 'speed']:
+                    return 2.25
+                if command == ['get_property', 'volume']:
+                    return 0
+                if command == ['quit']:
+                    path.write_text('{"speed":1,"volume":100}')
+                else:
+                    raise OSError('Player closed')
+
+            with patch.object(widget, 'send', side_effect=ipc):
+                widget.close_player()
+            self.assertEqual(widget.playback_flags(), ['--speed=2.25', '--volume=0'])
+
+    def test_playback_flags_reject_invalid_saved_settings(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(widget, 'BASE', Path(temp)):
+            path = Path(temp) / 'playback-settings.json'
+            for content in ['{broken', '[]', '{"speed":"1;quit","volume":true}',
+                            '{"speed":NaN,"volume":-1}']:
+                path.write_text(content)
+                self.assertEqual(widget.playback_flags(), [])
+
     def test_retention_protects_active_and_recent_files(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()

@@ -1,5 +1,6 @@
 import ctypes
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -8,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk, messagebox
 
@@ -87,6 +89,56 @@ def send(command):
                     if result.get('error') != 'success':
                         raise OSError(result.get('error'))
                     return result.get('data')
+
+
+def playback_settings():
+    try:
+        saved = json.loads(BASE.joinpath('playback-settings.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        saved = {}
+    if not isinstance(saved, dict):
+        return {}
+    return {name: value for name, value in saved.items()
+            if name in ('speed', 'volume') and type(value) in (int, float)
+            and math.isfinite(value) and
+            (0.01 <= value <= 100 if name == 'speed' else 0 <= value <= 1000)}
+
+
+def playback_flags():
+    saved = playback_settings()
+    return [f'--{name}={saved[name]:g}' for name in ('speed', 'volume') if name in saved]
+
+
+def close_player():
+    # Capture the live values before quitting. Wait for the old IPC server to
+    # disappear before publishing them so shutdown cannot overwrite the snapshot
+    # and the next player cannot accidentally connect to the previous process.
+    saved = playback_settings()
+    connected = False
+    for name in ('speed', 'volume'):
+        try:
+            value = send(['get_property', name])
+            if type(value) in (int, float) and math.isfinite(value):
+                saved[name] = value
+                connected = True
+        except OSError:
+            pass
+    try:
+        send(['quit'])
+    except OSError:
+        pass
+    if connected:
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                if send(['get_property', 'mpv-version']) is None:
+                    break
+            except OSError:
+                break
+            if time.monotonic() >= deadline:
+                raise OSError('Previous player is still closing. Try Next Episode again.')
+            time.sleep(0.05)
+        BASE.joinpath('playback-settings.json').write_text(json.dumps(saved), encoding='utf-8')
 
 class Widget:
     def __init__(self, root):
@@ -480,10 +532,10 @@ class Widget:
 
 def main():
     if '--close-player' in sys.argv:
-        try:
-            send(['quit'])
-        except OSError:
-            pass
+        close_player()
+        return
+    if '--playback-flags' in sys.argv:
+        print(' '.join(playback_flags()))
         return
     user32 = ctypes.windll.user32
     user32.FindWindowW.restype = ctypes.c_void_p

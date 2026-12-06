@@ -414,12 +414,16 @@ play_episode() {
         mv "${ANI_WIDGET_STATE}.new" "$ANI_WIDGET_STATE"
     fi
     if [ "$ANI_WIDGET_REPLACE" = 1 ]; then
-        "$ANI_WIDGET_PYTHON" "$ANI_WIDGET_SCRIPT" --close-player
+        "$ANI_WIDGET_PYTHON" "$ANI_WIDGET_SCRIPT" --close-player || die 'Previous player could not close; playback was not replaced.'
         unset ANI_WIDGET_REPLACE
     fi
     [ "$skip_intro" = 1 ] && skip_flag="$(ani-skip -i "$mal_id" -e "$ep_no")"
     # wait for the previous player to close (in range selection)
     wait
+    _widget_playback_flags=""
+    if [ -n "$ANI_WIDGET_SCRIPT" ]; then
+        _widget_playback_flags=$("$ANI_WIDGET_PYTHON" "$ANI_WIDGET_SCRIPT" --playback-flags)
+    fi
     # Fetch the detection copy separately; mpv already loads its own subtitles.
     if [ -n "$ANI_WIDGET_STATE" ] && [ -n "$sub_link" ]; then
         (
@@ -442,12 +446,12 @@ play_episode() {
         debug) printf "All links:\n%s\nSelected link:\n%s\nAudio:\n%s\nSubtitles:\n%s\n" "$links" "$video_link" "$audio_link" "$sub_link" ;;
         android_mpv) android_mpv ;;
         android_vlc) nohup am start --user 0 -a android.intent.action.VIEW -d "$video_link" -n org.videolan.vlc/org.videolan.vlc.gui.video.VideoPlayerActivity -e "title" "${anime_title} Episode ${ep_no}" $player_extra_flags >/dev/null 2>&1 & ;;
-        *flatpak*mpv*) flatpak run io.mpv.Mpv --referrer="$refr" ${_hdr:+"$_hdr"} ${_hls_flag:+"$_hls_flag"} ${audio_link:+--audio-file="$audio_link"} ${sub_link:+--sub-file="$sub_link"} $skip_flag $player_extra_flags ${ANI_WIDGET_PLAYBACK_SCRIPT:+"--script=$ANI_WIDGET_PLAYBACK_SCRIPT"} --force-media-title="${anime_title} Episode ${ep_no}" "$video_link" >/dev/null 2>&1 & ;;
+        *flatpak*mpv*) flatpak run io.mpv.Mpv --referrer="$refr" ${_hdr:+"$_hdr"} ${_hls_flag:+"$_hls_flag"} ${audio_link:+--audio-file="$audio_link"} ${sub_link:+--sub-file="$sub_link"} $skip_flag $player_extra_flags $_widget_playback_flags ${ANI_WIDGET_PLAYBACK_SCRIPT:+"--script=$ANI_WIDGET_PLAYBACK_SCRIPT"} --force-media-title="${anime_title} Episode ${ep_no}" "$video_link" >/dev/null 2>&1 & ;;
         *mpv*)
             if [ "$no_detach" = 0 ]; then
-                nohup $player_function --referrer="$refr" ${_hdr:+"$_hdr"} ${_hls_flag:+"$_hls_flag"} ${audio_link:+--audio-file="$audio_link"} ${sub_link:+--sub-file="$sub_link"} $skip_flag $player_extra_flags ${ANI_WIDGET_PLAYBACK_SCRIPT:+"--script=$ANI_WIDGET_PLAYBACK_SCRIPT"} --force-media-title="${anime_title} Episode ${ep_no}" "$video_link" >/dev/null 2>&1 &
+                nohup $player_function --referrer="$refr" ${_hdr:+"$_hdr"} ${_hls_flag:+"$_hls_flag"} ${audio_link:+--audio-file="$audio_link"} ${sub_link:+--sub-file="$sub_link"} $skip_flag $player_extra_flags $_widget_playback_flags ${ANI_WIDGET_PLAYBACK_SCRIPT:+"--script=$ANI_WIDGET_PLAYBACK_SCRIPT"} --force-media-title="${anime_title} Episode ${ep_no}" "$video_link" >/dev/null 2>&1 &
             else
-                $player_function --referrer="$refr" ${_hdr:+"$_hdr"} ${_hls_flag:+"$_hls_flag"} ${audio_link:+--audio-file="$audio_link"} ${sub_link:+--sub-file="$sub_link"} $skip_flag $player_extra_flags ${ANI_WIDGET_PLAYBACK_SCRIPT:+"--script=$ANI_WIDGET_PLAYBACK_SCRIPT"} --force-media-title="${anime_title} Episode ${ep_no}" "$video_link"
+                $player_function --referrer="$refr" ${_hdr:+"$_hdr"} ${_hls_flag:+"$_hls_flag"} ${audio_link:+--audio-file="$audio_link"} ${sub_link:+--sub-file="$sub_link"} $skip_flag $player_extra_flags $_widget_playback_flags ${ANI_WIDGET_PLAYBACK_SCRIPT:+"--script=$ANI_WIDGET_PLAYBACK_SCRIPT"} --force-media-title="${anime_title} Episode ${ep_no}" "$video_link"
                 mpv_exitcode=$?
                 [ "$exit_after_play" = 1 ] && [ -z "$_range" ] && exit "$mpv_exitcode"
             fi
