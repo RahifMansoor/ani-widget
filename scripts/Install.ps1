@@ -40,7 +40,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Dependencies are missing. See README.md or run
 if ($CheckOnly) { Write-Output 'Dependency check passed. No installation changes made.'; exit 0 }
 
 New-Item -ItemType Directory -Path $appDir -Force | Out-Null
-foreach ($name in @('widget.py','cache_episode.py','rs_bridge.py','rs_player.py','PlayerAdapter.cs','LICENSE')) {
+foreach ($name in @('widget.py','cache_episode.py','rs_bridge.py','rs_player.py','playback-settings.lua','PlayerAdapter.cs','LICENSE')) {
     Copy-Item -LiteralPath (Join-Path $repoDir $name) -Destination (Join-Path $appDir $name) -Force
 }
 $aniText = [IO.File]::ReadAllText((Join-Path $repoDir 'ani-cli')).Replace("`r`n", "`n")

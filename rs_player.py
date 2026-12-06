@@ -20,11 +20,12 @@ def main():
         except OSError:
             pass
     flags = os.environ.get('ANI_CLI_PLAYER_FLAGS', '').split()
+    flags.append('--script=' + str(BASE / 'playback-settings.lua'))
     # Our cache choices take precedence over the backend's default cache flags.
     args = [arg for arg in args if not arg.startswith(('--cache-secs=', '--demuxer-max-bytes=', '--demuxer-max-back-bytes='))]
     start = float(os.environ.get('ANI_WIDGET_RS_START', '0'))
     if start:
-        flags += [f'--start={max(0, start):.3f}', '--speed=1']
+        flags += [f'--start={max(0, start):.3f}']
     player = subprocess.Popen([widget.MPV, *args, *flags])
     if session:
         (BASE / 'playing.txt.subtitle-title').unlink(missing_ok=True)

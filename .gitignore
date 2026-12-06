@@ -7,6 +7,7 @@ cache/
 playing.txt*
 download-status.json
 provider-preference.json
+playback-settings.json
 installation.json
 rs-playing.json
 rs-history.json

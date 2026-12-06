@@ -47,6 +47,7 @@ def environment():
         ' --demuxer-readahead-secs=300 --demuxer-max-bytes=512MiB --network-timeout=30')
     env['ANI_WIDGET_DOWNLOAD_FIRST'] = '0'
     env['ANI_WIDGET_STATE'] = BASE.joinpath('playing.txt').as_posix()
+    env['ANI_WIDGET_PLAYBACK_SCRIPT'] = BASE.joinpath('playback-settings.lua').as_posix()
     python = Path(sys.executable)
     if python.name.lower() == 'pythonw.exe':
         python = python.with_name('python.exe')
@@ -316,13 +317,13 @@ class Widget:
                 position = send(['get_property', 'time-pos'])
                 if position is None:
                     raise ValueError('Cannot read the current playback position.')
-                env['ANI_CLI_PLAYER_FLAGS'] += f' --start={max(0, float(position) - 2):.3f} --speed=1'
+                env['ANI_CLI_PLAYER_FLAGS'] += f' --start={max(0, float(position) - 2):.3f}'
                 self.auto_intro.set(False)
             with BASE.joinpath('next-episode.log').open('w', encoding='utf-8') as log:
                 self.next_process = subprocess.Popen([BASH, '-c', shlex.join(['sh', BASE.joinpath('ani-cli').as_posix(), '--exit-after-play'])], env=env, cwd=BASE, stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
             self.next_from = title
             self.stream_loading = True
-            self.status.set('Refreshing stream links; resuming at 1×…' if reload else 'Loading next episode…')
+            self.status.set('Refreshing stream links; preserving speed and volume…' if reload else 'Loading next episode…')
         except (OSError, ValueError) as exc:
             self.status.set(str(exc))
 
