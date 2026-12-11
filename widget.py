@@ -49,10 +49,10 @@ def environment():
         ' --cache=yes --cache-pause=yes --cache-pause-wait=5 --cache-pause-initial=yes --cache-secs=30'
         ' --no-terminal'
         ' --demuxer-readahead-secs=30 --demuxer-max-bytes=128MiB --network-timeout=30'
-        # FFmpeg HTTP honors Retry-After on HLS segments; the curl path was
-        # returning 429 immediately and the HLS demuxer skipped every failure.
+        # Retry HTTP 429 only. Broad reconnect-on-EOF loops on some complete
+        # playlists and prevents playback from starting.
         ' --curl-enabled=no'
-        ' --stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_on_http_error=429,reconnect_delay_max=30,reconnect_max_retries=8,reconnect_delay_total_max=180,respect_retry_after=1'
+        ' --stream-lavf-o=reconnect=0,reconnect_streamed=0,reconnect_on_network_error=0,reconnect_on_http_error=429,reconnect_delay_max=30,reconnect_max_retries=8,reconnect_delay_total_max=180,respect_retry_after=1'
         ' --demuxer-lavf-o=seg_max_retry=3,http_persistent=0,http_multiple=0,extension_picky=0,allowed_extensions=ALL,allowed_segment_extensions=ALL')
     env['ANI_WIDGET_DOWNLOAD_FIRST'] = '0'
     env['ANI_WIDGET_STATE'] = BASE.joinpath('playing.txt').as_posix()
@@ -546,7 +546,7 @@ class Widget:
             if reload:
                 position = send(['get_property', 'time-pos'])
                 if position is None:
-                    raise ValueError('Cannot read the current playback position.')
+                    position = 0  # A stalled initial load has no timestamp yet.
                 env['ANI_CLI_PLAYER_FLAGS'] += f' --start={max(0, float(position) - 2):.3f}'
                 self.auto_intro.set(False)
             with BASE.joinpath('next-episode.log').open('w', encoding='utf-8') as log:

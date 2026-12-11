@@ -45,6 +45,12 @@ For a constant offset, adjust Audio Earlier/Later in 0.1-second steps. For incre
 
 ## Next Episode does not work
 
+If the log repeatedly says `Will reconnect ... error=End of file` before the
+first frame, update the widget. Broad reconnect-on-EOF settings can loop on a
+completed playlist with an inaccurate response length. The corrected settings
+retry HTTP 429 specifically and leave EOF reconnect disabled. Reload Stream also
+works from position zero when a stalled initial load has no timestamp yet.
+
 Confirm that the widget's Source matches the backend you want. Miruro history IDs are resolved back to current provider IDs; backups use their own catalog IDs. Switching catalogs requires an exact title match; if it fails, use Search / Play to choose the correct title in the other catalog. The last available episode has no Next target.
 
 ## Optional downloads fail

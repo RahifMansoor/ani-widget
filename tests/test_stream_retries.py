@@ -22,9 +22,23 @@ class StreamRetryTests(unittest.TestCase):
                 '-hls_segment_filename', str(root / 'segment%03d.jpg'), str(root / 'index.m3u8')], check=True)
             class Handler(http.server.SimpleHTTPRequestHandler):
                 attempts = []
+                manifests = 0
                 def log_message(self, *args):
                     pass
                 def do_GET(self):
+                    if self.path == '/index.m3u8':
+                        # Some real hosts end a complete playlist with an
+                        # inaccurate length. This must not cause an EOF retry loop.
+                        Handler.manifests += 1
+                        body = (root / 'index.m3u8').read_bytes()
+                        self.send_response(200)
+                        self.send_header('Content-Type', 'application/vnd.apple.mpegurl')
+                        self.send_header('Content-Length', str(len(body) + 1))
+                        self.send_header('Connection', 'close')
+                        self.end_headers()
+                        self.wfile.write(body)
+                        self.close_connection = True
+                        return
                     if self.path.endswith('segment002.jpg'):
                         Handler.attempts.append(time.monotonic())
                         if len(Handler.attempts) <= 3:
@@ -45,6 +59,7 @@ class StreamRetryTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0)
                 self.assertGreaterEqual(len(Handler.attempts), 4)
                 self.assertGreaterEqual(Handler.attempts[-1] - Handler.attempts[0], 2.5)
+                self.assertLessEqual(Handler.manifests, 3)
                 self.assertNotIn('failed too many times, skipping', log.read_text(errors='replace'))
             finally:
                 server.shutdown()
