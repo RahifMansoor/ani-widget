@@ -1,5 +1,20 @@
 # Troubleshooting
 
+## Player closes or appears to crash
+
+Player sessions write detailed mpv logs under `%LOCALAPPDATA%\AniWidget\logs`.
+`player-events.jsonl` records file loads, exit reasons and the latest playback
+position. An `end-file` reason of `eof` means the input ended, `quit` means a
+close was requested, and `error` means playback failed. A native process crash
+may leave no final event; correlate its timestamp with Windows Event Viewer
+Application Error / Windows Error Reporting entries. These records distinguish
+normal navigation, stream errors and native crashes; they do not automatically
+prove a root cause. Detailed logs can contain signed URLs and local paths; redact
+them before sharing. Logging only captures events after it was enabled.
+
+The widget can attach diagnostics to an already running player without restarting
+it. Future player launches load diagnostics with the playback-settings script.
+
 ## Setup or shortcut does not work
 
 Run `Install.cmd -CheckOnly` from a terminal. Python must be 3.12+ with tkinter, Git must be Git for Windows, and mpv/fzf must be discoverable. Restart the terminal after installing prerequisites so PATH changes take effect. The setup supports the default winget locations and ordinary PATH installs. Unusual Git/mpv locations may require PATH changes.

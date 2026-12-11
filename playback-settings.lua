@@ -50,3 +50,5 @@ end
 -- Track progress independently of the widget window.
 local history_ok, history_error = pcall(dofile, utils.join_path(directory, 'watch-history.lua'))
 if not history_ok then mp.msg.warn('Progress tracking unavailable: ' .. tostring(history_error)) end
+local diagnostics_ok, diagnostics_error = pcall(dofile, utils.join_path(directory, 'player-diagnostics.lua'))
+if not diagnostics_ok then mp.msg.warn('Player diagnostics unavailable: ' .. tostring(diagnostics_error)) end

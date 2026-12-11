@@ -4,6 +4,7 @@ __pycache__/
 *.zip
 cache/
 *.log
+logs/
 playing.txt*
 download-status.json
 provider-preference.json

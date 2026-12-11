@@ -38,6 +38,7 @@ def subtitle_gaps(text):
 
 def environment():
     env = os.environ.copy()
+    BASE.joinpath('logs').mkdir(exist_ok=True)
     extra = [str(PROGRAM_FILES / 'fzf' / 'bin'), str(Path(MPV).parent),
              str(git_root / 'usr' / 'bin'), r'C:\ffmpeg\bin']
     env['PATH'] = os.pathsep.join(extra + [env.get('PATH', '')])
@@ -385,6 +386,13 @@ class Widget:
                         tracking = False
                     if not tracking and title and BASE.joinpath('watch-history.lua').is_file():
                         send(['load-script', str(BASE / 'watch-history.lua')])
+                    try:
+                        diagnostics = send(['get_property', 'user-data/ani-widget-diagnostics'])
+                    except OSError:
+                        diagnostics = False
+                    if not diagnostics and title and BASE.joinpath('player-diagnostics.lua').is_file():
+                        BASE.joinpath('logs').mkdir(exist_ok=True)
+                        send(['load-script', str(BASE / 'player-diagnostics.lua')])
                     auto_sample = (title, position, duration, paused or buffering) if current_title == title else (None, None, None, True)
                 except OSError:
                     title = None
