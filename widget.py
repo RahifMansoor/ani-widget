@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+import watch_history
 import tkinter as tk
 from tkinter import ttk, messagebox
 
@@ -49,6 +50,7 @@ def environment():
         ' --demuxer-readahead-secs=300 --demuxer-max-bytes=512MiB --network-timeout=30')
     env['ANI_WIDGET_DOWNLOAD_FIRST'] = '0'
     env['ANI_WIDGET_STATE'] = BASE.joinpath('playing.txt').as_posix()
+    env['ANI_WIDGET_PROVIDER'] = 'Miruro'
     env['ANI_WIDGET_PLAYBACK_SCRIPT'] = BASE.joinpath('playback-settings.lua').as_posix()
     python = Path(sys.executable)
     if python.name.lower() == 'pythonw.exe':
@@ -181,7 +183,7 @@ class Widget:
         ttk.Combobox(row, textvariable=self.quality, values=['best', '1080', '720', '480'], state='readonly', width=9).pack(side='left', padx=10)
         ttk.Combobox(row, textvariable=self.audio, values=['Sub', 'Dub'], state='readonly', width=7).pack(side='left')
         ttk.Label(frame, text='Episode (optional)       Quality                 Audio').pack(anchor='w', pady=(3, 10))
-        self.buttons(frame, [('Search / Play', lambda: self.launch()), ('Continue', lambda: self.launch(True))])
+        self.buttons(frame, [('Search / Play', lambda: self.launch()), ('Continue', lambda: self.launch(True)), ('History', self.open_history)])
         self.download_first = tk.BooleanVar(value=False)
         tk.Checkbutton(frame, text='Download complete episode before playing', variable=self.download_first, bg='#141824', fg='#e8eaf1', selectcolor='#141824', activebackground='#141824', activeforeground='white').pack(anchor='w')
         self.download_info = tk.StringVar(value='Streaming: up to 5 min / 512 MiB cache')
@@ -240,6 +242,93 @@ class Widget:
         threading.Thread(target=clean, daemon=True).start()
         self.root.after(3600000, self.expire_downloads)
 
+    def open_history(self):
+        existing = getattr(self, 'history_window', None)
+        if existing and existing.winfo_exists():
+            existing.lift()
+            return
+        window = self.history_window = tk.Toplevel(self.root)
+        window.title('Episode Watch History')
+        window.geometry('1000x440')
+        window.minsize(720, 300)
+        frame = ttk.Frame(window, padding=12)
+        frame.pack(fill='both', expand=True)
+        ttk.Label(frame, text='Select an episode to resume. Viewed time excludes large seeks and counts rewatched sections once.').pack(anchor='w', pady=(0, 8))
+        columns = ('title', 'episode', 'source', 'position', 'viewed', 'updated')
+        tree = ttk.Treeview(frame, columns=columns, show='headings', selectmode='browse')
+        for column, label, width in zip(columns, ['Anime', 'Episode', 'Source / audio', 'Resume / duration', 'Viewed', 'Last watched'], [280, 65, 120, 140, 140, 140]):
+            tree.heading(column, text=label)
+            tree.column(column, width=width, minwidth=50, stretch=column == 'title')
+        scrollbar = ttk.Scrollbar(frame, orient='vertical', command=tree.yview)
+        tree.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side='right', fill='y')
+        tree.pack(fill='both', expand=True)
+        records = {}
+        info = tk.StringVar()
+        ttk.Label(frame, textvariable=info).pack(anchor='w', pady=5)
+        timer = [None]
+        def refresh():
+            selected = tree.selection()
+            tree.delete(*tree.get_children())
+            records.clear()
+            for entry in watch_history.load_entries(BASE):
+                key = json.dumps([entry.get('provider'), entry['title'], entry['episode'], entry.get('mode')])
+                records[key] = entry
+                updated = time.strftime('%b %d %H:%M', time.localtime(entry['updated_at']))
+                tree.insert('', 'end', iid=key, values=(entry['title'], entry['episode'],
+                    f"{entry.get('provider', '?')} / {entry.get('mode', 'sub')}",
+                    f"{watch_history.timestamp(entry['position'])} / {watch_history.timestamp(entry['duration'])}",
+                    f"{watch_history.timestamp(entry['watched_seconds'])} ({watch_history.viewed_percent(entry)}%)", updated))
+            if selected and selected[0] in records:
+                tree.selection_set(selected[0])
+            info.set(f'{len(records)} episode(s). Progress saves every 5 seconds and on pause/close.' if records else 'No progress yet. Start an episode; older sessions did not record timestamps.')
+            timer[0] = window.after(5000, refresh)
+        def resume():
+            selected = tree.selection()
+            if selected:
+                self.resume_history(records[selected[0]])
+        self.buttons(frame, [('Resume Selected', resume), ('Close', lambda: close())])
+        tree.bind('<Double-1>', lambda event: resume())
+        def close():
+            if timer[0]:
+                window.after_cancel(timer[0])
+            window.destroy()
+        window.protocol('WM_DELETE_WINDOW', close)
+        refresh()
+
+    def resume_history(self, entry):
+        if self.navigation_pending:
+            self.status.set('A stream is already loading.')
+            return
+        try:
+            if not entry.get('id'):
+                raise ValueError('This entry has no source ID. Select its show with Search / Play first.')
+            provider = entry.get('provider', 'Miruro')
+            mode, quality = entry.get('mode', 'sub'), entry.get('quality', 'best')
+            start = max(0, entry['position'] - 2)
+            env = environment()
+            if provider.lower() == 'miruro':
+                env.update(ANI_CLI_DEFAULT_SOURCE='widget_reload', ANI_WIDGET_ID=entry['id'],
+                           ANI_WIDGET_TITLE=entry['title'], ANI_WIDGET_EPISODE=entry['episode'],
+                           ANI_CLI_MODE=mode, ANI_CLI_QUALITY=quality, ANI_WIDGET_REPLACE='1')
+                env['ANI_CLI_PLAYER_FLAGS'] += f' --start={start:.3f}'
+                args = [BASH, '-c', shlex.join(['sh', BASE.joinpath('ani-cli').as_posix(), '--exit-after-play'])]
+            elif provider.lower() in ('anikoto', 'anikoto2'):
+                args = [env['ANI_WIDGET_PYTHON'], str(BASE / 'rs_bridge.py'), '--provider', provider.lower(),
+                        '--action', 'reload', '--show-id', entry['id'], '--title', entry['title'],
+                        '--episode', entry['episode'], '--mode', mode, '--quality', quality, '--start', str(start)]
+            else:
+                raise ValueError('The saved provider is not supported.')
+            with BASE.joinpath('next-episode.log').open('w', encoding='utf-8') as log:
+                self.next_process = subprocess.Popen(args, env=env, cwd=BASE, stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
+            self.provider.set('Miruro' if provider.lower() == 'miruro' else provider.capitalize())
+            self.navigation_pending = self.stream_loading = True
+            self.navigation_from = getattr(self, 'player_title', None)
+            self.navigation_reload = True
+            self.status.set(f"Resuming {entry['title']} episode {entry['episode']} at {watch_history.timestamp(start)}…")
+        except (OSError, ValueError, KeyError) as exc:
+            self.status.set(str(exc))
+
     def save_preferences(self):
         try:
             BASE.joinpath('widget-preferences.json').write_text(
@@ -290,6 +379,12 @@ class Widget:
                     duration = send(['get_property', 'duration'])
                     paused = send(['get_property', 'pause'])
                     current_title = send(['get_property', 'media-title'])
+                    try:
+                        tracking = send(['get_property', 'user-data/ani-widget-history'])
+                    except OSError:
+                        tracking = False
+                    if not tracking and title and BASE.joinpath('watch-history.lua').is_file():
+                        send(['load-script', str(BASE / 'watch-history.lua')])
                     auto_sample = (title, position, duration, paused or buffering) if current_title == title else (None, None, None, True)
                 except OSError:
                     title = None

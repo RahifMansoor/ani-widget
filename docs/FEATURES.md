@@ -10,6 +10,14 @@ Continue uses the selected backend's history. The two backup catalogs have separ
 
 Next Episode uses the provider's actual episode list rather than assuming the next integer exists. Reload Stream fetches links again and resumes approximately two seconds before the captured position at 1×. It disables automatic intro skipping when reloading through Miruro. Choosing a different backup provider before Reload/Next requires an exact title match; use Search / Play if the catalog spells the title differently. Catalogs are not silently switched.
 
+## Episode watch history
+
+Click **History** to see episodes ordered by last watched. Each row shows the anime, episode, source/audio mode, saved resume position and total duration, and the unique media time viewed with its percentage. Double-click a row or use **Resume Selected** to resolve that same episode/provider and resume about two seconds before the saved position. Streaming remains the default. Resume still depends on the source being available.
+
+Progress is recorded in mpv every second and saved locally about every five seconds and on pause/close, including while the widget is closed. Replayed sections count once; large seek jumps and intro skips do not count as viewed. Percentages are estimates of media coverage, not wall-clock time (two media minutes at 2× count as two viewed minutes). Entries remain separate for each provider and Sub/Dub because editions may have different timings. History is not deleted by the 24-hour download cleanup.
+
+The file is `%LOCALAPPDATA%\AniWidget\watch-history.json`, with a recovery backup. It contains titles, source IDs, progress and viewing intervals, never signed media URLs. New tracking cannot reconstruct the timestamp or viewing coverage of sessions watched before this feature existed. When the widget can connect to an already running player, it attaches tracking for the rest of that session.
+
 ## Playback controls
 
 All controls operate through mpv's local Windows named pipe. Start playback through the widget for those controls to connect.

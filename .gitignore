@@ -10,6 +10,7 @@ provider-preference.json
 playback-settings.json
 widget-preferences.json
 installation.json
+watch-history.json*
 rs-playing.json
 rs-history.json
 rs-subtitles.tmp

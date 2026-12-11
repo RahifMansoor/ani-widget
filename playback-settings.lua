@@ -46,3 +46,7 @@ for name, range in pairs(limits) do
         end
     end)
 end
+
+-- Track progress independently of the widget window.
+local history_ok, history_error = pcall(dofile, utils.join_path(directory, 'watch-history.lua'))
+if not history_ok then mp.msg.warn('Progress tracking unavailable: ' .. tostring(history_error)) end

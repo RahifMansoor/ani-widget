@@ -40,7 +40,10 @@ def run(options):
     provider = options.provider
     session = None
     history_path = BASE / 'rs-history.json'
-    if options.resume:
+    if getattr(options, 'show_id', ''):
+        session = dict(provider=provider, id=options.show_id, title=options.title,
+                       episode=options.episode, mode=options.mode, quality=options.quality)
+    elif options.resume:
         history = json.loads(history_path.read_text(encoding='utf-8')) if history_path.exists() else {}
         session = history.get(provider)
         if not session:
@@ -85,6 +88,7 @@ def run(options):
         env = os.environ.copy()
         env['ANI_CLI_PLAYER'] = str(BASE / 'rs-player.exe')
         env['ANI_WIDGET_RS_SESSION'] = json.dumps(state)
+        env['ANI_WIDGET_PROVIDER'] = provider
         env['ANI_WIDGET_RS_REPLACE'] = '1'
         env['ANI_WIDGET_RS_START'] = str(options.start if options.action == 'reload' else 0)
         # The process must remain attached: ani-cli-rs owns its local HLS relay.
@@ -105,6 +109,7 @@ def main():
     parser.add_argument('--resume', action='store_true')
     parser.add_argument('--action', choices=['next', 'reload'])
     parser.add_argument('--start', type=float, default=0)
+    parser.add_argument('--show-id', default='')
     try:
         run(parser.parse_args())
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
