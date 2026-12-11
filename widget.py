@@ -412,7 +412,8 @@ class Widget:
                 self.poll_busy = False
             threading.Thread(target=read, daemon=True).start()
         self.player_title = getattr(self, 'pending_title', None)
-        self.now_playing.set(self.player_title or 'Nothing playing')
+        last = watch_history.last_episode(BASE) if not self.player_title else None
+        self.now_playing.set(self.player_title or (f"Last played: {last['title']} Episode {last['episode']}" if last else 'Nothing playing'))
         buffered, buffering = getattr(self, 'pending_buffer', (None, False))
         self.buffer_info.set(('Buffering… ' if buffering else '') + f'Video buffered ahead: {buffered:.0f}s' if buffered is not None else 'Video buffer: unavailable')
         self.update_intro_button(self.player_title)
@@ -498,7 +499,15 @@ class Widget:
 
     def start_next_episode(self, reload=False, expected_title=None):
         try:
-            title = send(['get_property', 'media-title'])
+            cached = None
+            try:
+                title = send(['get_property', 'media-title'])
+            except OSError:
+                title = None
+            if not title and expected_title is None:
+                cached = watch_history.last_episode(BASE)
+                if cached:
+                    title = f"{cached['title']} Episode {cached['episode']}"
             if expected_title is not None and title != expected_title:
                 return
             match = re.fullmatch(r'(.+) Episode (\d+(?:\.\d+)?)', title or '')
@@ -514,8 +523,10 @@ class Widget:
                 args = [env['ANI_WIDGET_PYTHON'], str(BASE / 'rs_bridge.py'), '--provider', self.provider.get().lower(),
                         '--action', 'reload' if reload else 'next', '--title', anime_title, '--episode', episode,
                         '--mode', self.audio.get().lower(), '--quality', self.quality.get()]
+                if cached and cached.get('provider', '').lower() == self.provider.get().lower() and cached.get('id'):
+                    args += ['--show-id', cached['id']]
                 if reload:
-                    position = send(['get_property', 'time-pos'])
+                    position = cached.get('position', 0) if cached else send(['get_property', 'time-pos'])
                     args += ['--start', str(max(0, float(position or 0) - 2))]
                 with BASE.joinpath('next-episode.log').open('w', encoding='utf-8') as log:
                     self.next_process = subprocess.Popen(args, env=env, cwd=BASE, stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -525,7 +536,10 @@ class Widget:
                 self.status.set(f'Loading from {self.provider.get()}…')
                 return True
             try:
-                anime_id, saved_title, saved_ep, mode, quality = BASE.joinpath('playing.txt').read_text(encoding='utf-8').splitlines()[:5]
+                if cached and cached.get('provider', '').lower() == 'miruro' and cached.get('id'):
+                    anime_id, saved_title, saved_ep, mode, quality = (cached['id'], cached['title'], cached['episode'], cached.get('mode', 'sub'), cached.get('quality', 'best'))
+                else:
+                    anime_id, saved_title, saved_ep, mode, quality = BASE.joinpath('playing.txt').read_text(encoding='utf-8').splitlines()[:5]
                 if saved_title != anime_title or saved_ep != episode:
                     raise ValueError()
             except (OSError, ValueError):
@@ -544,7 +558,7 @@ class Widget:
                        ANI_WIDGET_REPLACE='1',
                        ANI_WIDGET_SCRIPT=BASE.joinpath('widget.py').as_posix())
             if reload:
-                position = send(['get_property', 'time-pos'])
+                position = cached.get('position', 0) if cached else send(['get_property', 'time-pos'])
                 if position is None:
                     position = 0  # A stalled initial load has no timestamp yet.
                 env['ANI_CLI_PLAYER_FLAGS'] += f' --start={max(0, float(position) - 2):.3f}'

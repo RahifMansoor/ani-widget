@@ -37,3 +37,26 @@ def timestamp(seconds):
 def viewed_percent(entry):
     duration = entry.get('duration', 0)
     return min(100, round(100 * entry.get('watched_seconds', 0) / duration)) if duration > 0 else 0
+
+
+def last_episode(directory):
+    """Keep navigation available after EOF, player closure, and widget restarts."""
+    entries = load_entries(directory)
+    if entries:
+        return entries[0]
+    candidates = []
+    path = Path(directory) / 'playing.txt'
+    try:
+        show_id, title, episode, mode, quality = path.read_text(encoding='utf-8').splitlines()[:5]
+        candidates.append((path.stat().st_mtime, dict(id=show_id, title=title, episode=episode,
+                          provider='Miruro', mode=mode, quality=quality, position=0)))
+    except (OSError, ValueError):
+        pass
+    path = Path(directory) / 'rs-playing.json'
+    try:
+        entry = json.loads(path.read_text(encoding='utf-8'))
+        if isinstance(entry, dict) and entry.get('title') and entry.get('episode'):
+            candidates.append((path.stat().st_mtime, entry))
+    except (OSError, ValueError):
+        pass
+    return max(candidates, key=lambda pair: pair[0])[1] if candidates else None

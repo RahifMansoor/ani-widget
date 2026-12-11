@@ -8,13 +8,39 @@ import time
 import unittest
 import uuid
 import wave
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import widget
 import watch_history
 
 
 class HistoryReaderTests(unittest.TestCase):
+    def test_next_uses_last_episode_after_player_closes(self):
+        for provider in ['Miruro', 'Anikoto2']:
+            with self.subTest(provider=provider), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                entry = dict(title='Example', episode='6', id='provider-id', provider=provider,
+                             mode='sub', quality='best', position=90, updated_at=100)
+                (root / 'watch-history.json').write_text(json.dumps({'entries': {'x': entry}}))
+                view = widget.Widget.__new__(widget.Widget)
+                view.provider = Mock(get=Mock(return_value=provider))
+                view.download_first = Mock(get=Mock(return_value=False))
+                view.audio = Mock(get=Mock(return_value='Sub'))
+                view.quality = Mock(get=Mock(return_value='best'))
+                view.auto_next_attempted = set()
+                view.status = Mock()
+                with patch.object(widget, 'BASE', root), patch.object(widget, 'send', side_effect=FileNotFoundError()), \
+                        patch.object(widget.subprocess, 'Popen') as launch:
+                    self.assertTrue(view.start_next_episode())
+                    if provider == 'Miruro':
+                        self.assertEqual(launch.call_args.kwargs['env']['ANI_WIDGET_EPISODE'], '6')
+                        self.assertEqual(launch.call_args.kwargs['env']['ANI_WIDGET_ID'], 'provider-id')
+                    else:
+                        self.assertIn('--show-id', launch.call_args.args[0])
+                    launch.reset_mock()
+                    self.assertFalse(view.start_next_episode(expected_title='Example Episode 6'))
+                    launch.assert_not_called()
+
     def test_backup_read_percent_and_time(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
