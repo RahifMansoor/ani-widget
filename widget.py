@@ -46,9 +46,14 @@ def environment():
     env['ANI_CLI_PLAYER'] = 'mpv.exe'
     env['ANI_CLI_PLAYER_FLAGS'] = ('--input-ipc-server=' + PIPE +
         ' --hwdec=auto --video-sync=audio --framedrop=vo'
-        ' --cache=yes --cache-pause=yes --cache-pause-wait=5 --cache-pause-initial=yes --cache-secs=300'
+        ' --cache=yes --cache-pause=yes --cache-pause-wait=5 --cache-pause-initial=yes --cache-secs=30'
         ' --no-terminal'
-        ' --demuxer-readahead-secs=300 --demuxer-max-bytes=512MiB --network-timeout=30')
+        ' --demuxer-readahead-secs=30 --demuxer-max-bytes=128MiB --network-timeout=30'
+        # FFmpeg HTTP honors Retry-After on HLS segments; the curl path was
+        # returning 429 immediately and the HLS demuxer skipped every failure.
+        ' --curl-enabled=no'
+        ' --stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_on_http_error=429,reconnect_delay_max=30,reconnect_max_retries=8,reconnect_delay_total_max=180,respect_retry_after=1'
+        ' --demuxer-lavf-o=seg_max_retry=3,http_persistent=0,http_multiple=0,extension_picky=0,allowed_extensions=ALL,allowed_segment_extensions=ALL')
     env['ANI_WIDGET_DOWNLOAD_FIRST'] = '0'
     env['ANI_WIDGET_STATE'] = BASE.joinpath('playing.txt').as_posix()
     env['ANI_WIDGET_PROVIDER'] = 'Miruro'
@@ -187,7 +192,7 @@ class Widget:
         self.buttons(frame, [('Search / Play', lambda: self.launch()), ('Continue', lambda: self.launch(True)), ('History', self.open_history)])
         self.download_first = tk.BooleanVar(value=False)
         tk.Checkbutton(frame, text='Download complete episode before playing', variable=self.download_first, bg='#141824', fg='#e8eaf1', selectcolor='#141824', activebackground='#141824', activeforeground='white').pack(anchor='w')
-        self.download_info = tk.StringVar(value='Streaming: up to 5 min / 512 MiB cache')
+        self.download_info = tk.StringVar(value='Streaming: 30s / 128 MiB cache; rate-limit backoff')
         ttk.Label(frame, textvariable=self.download_info, wraplength=375, font=('Segoe UI', 9)).pack(anchor='w')
         self.now_playing = tk.StringVar(value='Nothing playing')
         ttk.Label(frame, textvariable=self.now_playing, wraplength=375, font=('Segoe UI', 11, 'bold')).pack(anchor='w', pady=(10, 2))
@@ -364,7 +369,7 @@ class Widget:
         except (OSError, ValueError, KeyError):
             pass
         if not self.download_first.get():
-            self.download_info.set('Streaming: up to 5 min / 512 MiB cache')
+            self.download_info.set('Streaming: 30s / 128 MiB cache; rate-limit backoff')
         if getattr(self, 'sync_result', None):
             self.status.set(self.sync_result)
             self.sync_result = None

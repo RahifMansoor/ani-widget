@@ -64,7 +64,8 @@ class CoreTests(unittest.TestCase):
     def test_streaming_is_environment_default(self):
         env = widget.environment()
         self.assertEqual(env['ANI_WIDGET_DOWNLOAD_FIRST'], '0')
-        self.assertIn('--cache-secs=300', env['ANI_CLI_PLAYER_FLAGS'])
+        self.assertIn('--cache-secs=30', env['ANI_CLI_PLAYER_FLAGS'])
+        self.assertIn('respect_retry_after=1', env['ANI_CLI_PLAYER_FLAGS'])
 
     def test_handoff_keeps_live_values_even_if_shutdown_resets_saved_speed(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(widget, 'BASE', Path(temp)):

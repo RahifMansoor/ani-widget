@@ -36,7 +36,9 @@ Automatic skipping is a heuristic based on a separate VTT/SRT subtitle timeline.
 
 ## Cache and downloads
 
-Streaming requests up to 300 seconds / 512 MiB forward buffering and a 5-second startup/resume buffer. These are limits/targets; actual cached duration depends on bitrate, network speed, the media format, and upstream service availability. The displayed video cache does not measure a separate external audio stream's cache.
+Streaming requests up to 30 seconds / 128 MiB forward buffering and a 5-second startup/resume buffer. A smaller prefetch target reduces bursts of segment requests. The FFmpeg HTTP path retries HTTP 429 responses with `Retry-After` support, with bounded retry counts and a 180-second total-delay budget. HLS uses sequential HTTP requests with limited segment retries. This was verified against a local HLS server that rejects one segment three times before allowing it; live-source reliability is not guaranteed. These settings were tested with mpv 0.42; older builds without `curl-enabled` need an mpv update.
+
+These are limits/targets; actual cached duration depends on bitrate, network speed, the media format, and upstream service availability. A persistent block can still exhaust retries. The displayed video cache does not measure a separate external audio stream's cache.
 
 Download-first is **off by default** and currently available only on Miruro. It saves the selected episode locally before replacing playback, remuxes tracks with FFmpeg, and reuses completed downloads for the same show/episode/audio/quality. Required audio/video failures abort; a failed optional subtitle file is explicitly reported and can result in a download without subtitles. HTTP 403 and 429 errors are distinguished. This mode is not guaranteed to complete against sources that reject downloads or throttle media segments.
 

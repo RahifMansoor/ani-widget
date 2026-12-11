@@ -57,7 +57,7 @@ Setup also requires internet access to GitHub and the Windows .NET Framework C# 
 
 ## Features
 
-- Streaming by default, with a target of up to **5 minutes / 512 MiB** of forward cache.
+- Streaming by default, with a target of up to **30 seconds / 128 MiB** of forward cache and HTTP 429 retry backoff.
 - **Miruro**, **Anikoto**, and **Anikoto2** source choices; remembers the selected source.
 - Current anime/episode display, **Next Episode**, **Continue**, and **Reload Stream**.
 - **History** window with per-episode resume position, viewed time/percentage, source, and last-watched date; resume a selected episode from its saved position.

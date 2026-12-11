@@ -23,7 +23,9 @@ Run `Install.cmd -CheckOnly` from a terminal. Python must be 3.12+ with tkinter,
 
 ## Source rate limited / HTTP 429
 
-Wait before retrying. Repeated rapid retries can prolong throttling. Try another Source in the dropdown, but note that catalogs can share the same host. Increasing cache or repeatedly reloading cannot make a rejecting server supply data. A download may also be throttled partway through.
+Wait before retrying. Repeated rapid retries can prolong throttling. Streaming now uses a 30-second cache target and FFmpeg HTTP retries honoring `Retry-After` rather than immediately skipping every rejected segment. Apply new settings with one Reload Stream or a new playback session. Persistent throttling can still exhaust the bounded retries. At 2× speed the player consumes segments faster; 1× can reduce sustained request pressure. A lower resolution can reduce bandwidth if the source offers one.
+
+Try another Source in the dropdown if it has a playable copy, but note that catalogs can share the same host. Increasing cache or repeatedly reloading cannot make a rejecting server supply data. A download may also be throttled partway through.
 
 ## HTTP 403 / rejected stream link
 
